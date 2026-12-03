@@ -52,12 +52,29 @@ def resolve_audit_cutoff(now_tw: datetime.datetime) -> datetime.datetime:
     return TZ.localize(naive_cutoff)
 
 
+def get_week_start_taipei(cutoff_dt: datetime.datetime) -> datetime.datetime:
+    """取得結算基準日所屬「本週一 00:00:00」（台灣時區）"""
+    ref_date = cutoff_dt.date()
+    monday_date = ref_date - datetime.timedelta(days=ref_date.weekday())
+    naive_monday = datetime.datetime.combine(monday_date, datetime.time(0, 0, 0))
+    return TZ.localize(naive_monday)
+
+
 def calc_stats_like_app(records: list[dict], cutoff_dt: datetime.datetime) -> dict:
-    """對齊記帳本統計規則（截至 cutoff_dt 為止）：支出為負、收入為正；分類統計僅計本月"""
+    """
+    對齊記帳本統計規則（截至 cutoff_dt 為止）：
+    - 今日：結算基準日同一天（支出為負、收入為正）
+    - 本週：本週一 00:00 起算至 cutoff_dt（支出為負、收入為正）
+    - 本月：結算基準日同年同月（支出為負、收入為正）
+    - 分類統計：僅計本月，並分開統計「支出」與「收入」各分類金額
+    """
     today = 0.0
     week = 0.0
     month = 0.0
-    category_map: dict[str, float] = {}
+    expense_category_map: dict[str, float] = {}
+    income_category_map: dict[str, float] = {}
+
+    week_start_dt = get_week_start_taipei(cutoff_dt)
 
     for r in records:
         dt_tw = parse_to_taipei(r.get("date"))
@@ -69,19 +86,20 @@ def calc_stats_like_app(records: list[dict], cutoff_dt: datetime.datetime) -> di
             continue
 
         try:
-            amt = float(r.get("amount") or 0)
+            amt = abs(float(r.get("amount") or 0))
         except (TypeError, ValueError):
             continue
 
-        value = -amt if r.get("type") == "expense" else amt
+        rec_type = str(r.get("type") or "expense").strip().lower()
+        is_expense = rec_type == "expense"
+        value = -amt if is_expense else amt
 
         # 今日（結算基準日同一天）
         if dt_tw.date() == cutoff_dt.date():
             today += value
 
-        # 本週（與記帳本一致：截至 cutoff_dt 前 7 天內）
-        diff_seconds = (cutoff_dt - dt_tw).total_seconds()
-        if 0 <= diff_seconds < 7 * 86400:
+        # 本週（本週一 00:00 至 cutoff_dt）
+        if week_start_dt <= dt_tw <= cutoff_dt:
             week += value
 
         # 本月（結算基準日同年同月）
@@ -89,20 +107,23 @@ def calc_stats_like_app(records: list[dict], cutoff_dt: datetime.datetime) -> di
         if is_current_month:
             month += value
 
-            # 分類統計（僅統計本月資料）
             cat = str(r.get("category") or "其他").strip() or "其他"
-            category_map[cat] = category_map.get(cat, 0.0) + amt
+            if is_expense:
+                expense_category_map[cat] = expense_category_map.get(cat, 0.0) + amt
+            else:
+                income_category_map[cat] = income_category_map.get(cat, 0.0) + amt
 
     return {
         "today": today,
         "week": week,
         "month": month,
-        "category_map": category_map,
+        "expense_category_map": expense_category_map,
+        "income_category_map": income_category_map,
     }
 
 
 def format_report(stats: dict, cutoff_dt: datetime.datetime, now_tw: datetime.datetime) -> str:
-    """排版對齊記帳本畫面的統計與分類統計"""
+    """排版對齊記帳本畫面的統計與分類統計（支出／收入分開列示）"""
     date_label = cutoff_dt.strftime("%Y-%m-%d")
     month_label = cutoff_dt.strftime("%Y-%m")
     lines = [
@@ -111,11 +132,20 @@ def format_report(stats: dict, cutoff_dt: datetime.datetime, now_tw: datetime.da
         f"本週：NT$ {stats['week']:g}",
         f"{month_label} 結餘：NT$ {stats['month']:g}",
         "",
-        f"分類統計（{month_label}）",
+        f"分類統計 - 支出（{month_label}）",
     ]
 
-    if stats["category_map"]:
-        for cat, val in stats["category_map"].items():
+    if stats["expense_category_map"]:
+        for cat, val in stats["expense_category_map"].items():
+            lines.append(f"{cat}：NT$ {val:g}")
+    else:
+        lines.append("尚無資料")
+
+    lines.append("")
+    lines.append(f"分類統計 - 收入（{month_label}）")
+
+    if stats["income_category_map"]:
+        for cat, val in stats["income_category_map"].items():
             lines.append(f"{cat}：NT$ {val:g}")
     else:
         lines.append("尚無資料")
