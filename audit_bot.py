@@ -53,7 +53,7 @@ def resolve_audit_cutoff(now_tw: datetime.datetime) -> datetime.datetime:
 
 
 def calc_stats_like_app(records: list[dict], cutoff_dt: datetime.datetime) -> dict:
-    """對齊記帳本統計規則（截至 cutoff_dt 為止）：支出為負、收入為正；分類統計加總金額"""
+    """對齊記帳本統計規則（截至 cutoff_dt 為止）：支出為負、收入為正；分類統計僅計本月"""
     today = 0.0
     week = 0.0
     month = 0.0
@@ -85,12 +85,13 @@ def calc_stats_like_app(records: list[dict], cutoff_dt: datetime.datetime) -> di
             week += value
 
         # 本月（結算基準日同年同月）
-        if dt_tw.year == cutoff_dt.year and dt_tw.month == cutoff_dt.month:
+        is_current_month = dt_tw.year == cutoff_dt.year and dt_tw.month == cutoff_dt.month
+        if is_current_month:
             month += value
 
-        # 分類統計
-        cat = str(r.get("category") or "其他").strip() or "其他"
-        category_map[cat] = category_map.get(cat, 0.0) + amt
+            # 分類統計（僅統計本月資料）
+            cat = str(r.get("category") or "其他").strip() or "其他"
+            category_map[cat] = category_map.get(cat, 0.0) + amt
 
     return {
         "today": today,
@@ -110,7 +111,7 @@ def format_report(stats: dict, cutoff_dt: datetime.datetime, now_tw: datetime.da
         f"本週：NT$ {stats['week']:g}",
         f"{month_label} 結餘：NT$ {stats['month']:g}",
         "",
-        "分類統計",
+        f"分類統計（{month_label}）",
     ]
 
     if stats["category_map"]:
