@@ -18,19 +18,24 @@ COLLECTION_NAME = os.environ.get("FIRESTORE_COLLECTION", "expenses").strip()
 
 
 def parse_to_taipei(date_val) -> datetime.datetime | None:
-    """將 Firestore 的 date（ISO 字串或 datetime）轉為台灣時間 (Asia/Taipei)"""
+    """將 Firestore 的 date（ISO 字串、日期字串或 datetime）轉為台灣時間 (Asia/Taipei)"""
     if not date_val:
         return None
 
     if isinstance(date_val, datetime.datetime):
         dt = date_val
+    elif isinstance(date_val, datetime.date):
+        dt = datetime.datetime.combine(date_val, datetime.time(0, 0, 0))
     else:
         s = str(date_val).strip()
         if not s:
             return None
-        if s.endswith("Z"):
-            s = s[:-1] + "+00:00"
-        dt = datetime.datetime.fromisoformat(s)
+        if len(s) == 10 and s[4] == "-" and s[7] == "-":
+            dt = datetime.datetime.combine(datetime.date.fromisoformat(s), datetime.time(0, 0, 0))
+        else:
+            if s.endswith("Z"):
+                s = s[:-1] + "+00:00"
+            dt = datetime.datetime.fromisoformat(s)
 
     if dt.tzinfo is None:
         dt = pytz.utc.localize(dt)
@@ -81,7 +86,6 @@ def calc_stats_like_app(records: list[dict], cutoff_dt: datetime.datetime) -> di
         if not dt_tw:
             continue
 
-        # 僅統計截至結算時間（例如 23:00）以前的紀錄
         if dt_tw > cutoff_dt:
             continue
 
@@ -94,15 +98,12 @@ def calc_stats_like_app(records: list[dict], cutoff_dt: datetime.datetime) -> di
         is_expense = rec_type == "expense"
         value = -amt if is_expense else amt
 
-        # 今日（結算基準日同一天）
         if dt_tw.date() == cutoff_dt.date():
             today += value
 
-        # 本週（本週一 00:00 至 cutoff_dt）
         if week_start_dt <= dt_tw <= cutoff_dt:
             week += value
 
-        # 本月（結算基準日同年同月）
         is_current_month = dt_tw.year == cutoff_dt.year and dt_tw.month == cutoff_dt.month
         if is_current_month:
             month += value
@@ -113,12 +114,15 @@ def calc_stats_like_app(records: list[dict], cutoff_dt: datetime.datetime) -> di
             else:
                 income_category_map[cat] = income_category_map.get(cat, 0.0) + amt
 
+    sorted_expense = dict(sorted(expense_category_map.items(), key=lambda x: x[1], reverse=True))
+    sorted_income = dict(sorted(income_category_map.items(), key=lambda x: x[1], reverse=True))
+
     return {
         "today": today,
         "week": week,
         "month": month,
-        "expense_category_map": expense_category_map,
-        "income_category_map": income_category_map,
+        "expense_category_map": sorted_expense,
+        "income_category_map": sorted_income,
     }
 
 
@@ -150,7 +154,6 @@ def format_report(stats: dict, cutoff_dt: datetime.datetime, now_tw: datetime.da
     else:
         lines.append("尚無資料")
 
-    # 若實際執行時間晚於結算時間超過 15 分鐘，附註實際產生時間方便辨識
     delay_minutes = (now_tw - cutoff_dt).total_seconds() / 60
     if delay_minutes > 15:
         lines.append("")
