@@ -2,9 +2,6 @@ name: Daily Financial Audit Bot
 
 on:
   workflow_dispatch:
-  schedule:
-    # 台灣時間 (UTC+8) 每天 23:07 對應 UTC 15:07（錯開整點尖峰）
-    - cron: "7 15 * * *"
 
 jobs:
   run-audit-bot:
